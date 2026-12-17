@@ -2,6 +2,8 @@
 
 All changes are based off the default `next` branch. Install the dependencies with `npm ci`.
 
+Coding agents read [AGENTS.md](AGENTS.md), which has the layout of the code, the conventions for tests and pull requests, and the guide for benchmarks and slowdowns.
+
 ## Run locally
 
 `npm run --silent run -- --path 'test/valid-data/type-mapped-array/*.ts' --type 'MyObject'`
@@ -24,17 +26,9 @@ And connect via the debugger protocol.
 
 ## Benchmark
 
-`npm run bench` builds the checkout and compares it with the version published under the npm dist-tag `next`. Give another version or dist-tag as the first argument, for example `npm run bench -- latest` or `npm run bench -- 3.0.0-next.4 --profile`.
+`npm run bench` builds the checkout and compares it with the version published under the npm dist-tag `next`. `npm run bench -- latest` compares it with version 2. The command prints a Markdown report with tables and Mermaid charts, and writes it to a new folder in `bench/results`.
 
-- `--rounds`, `--iterations` and `--fixture-passes` set how often each workload runs, `--workload vega-lite` or `--workload fixtures` runs only one of them, and `--no-build` skips the build.
-- `--profile` also writes a CPU profile and a text summary of it for each version.
-- The published version is installed into `bench/.cache`, so the harness needs network access to npm. Each run writes `result.json` and `report.md` to a new folder in `bench/results` and prints the report. The report consists of tables and Mermaid charts, which GitHub renders.
-
-The `vega-lite` workload creates the vega-lite schema in several processes per version. A time change is marked as a difference only when the ranges of the two versions do not overlap. If they overlap, it is within noise. One round gives no noise estimate. The `fixtures` workload creates the schemas of all folders in `test/valid-data` in one process per version. The report lists the outcome of every fixture: same or different output, or failed on one or both versions. The fixture folders belong to the checkout, so an older version may fail on them. The fixture times follow the load of the machine, so they only show large differences. With TypeScript 7 the report also counts the requests to the compiler process, which do not depend on the load of the machine. The fixtures are skipped against a version that runs TypeScript 6, unless `--workload fixtures` is given.
-
-With the default options, a change in total time below about 3% is not detected, and a change of 3% to 8% only on a quiet machine. Request counts are the sensitive signal.
-
-Differences in the output are listed for information. The tests decide whether a schema is correct.
+The options, how to read the report and how to investigate a slowdown are in [AGENTS.md](AGENTS.md#benchmark).
 
 ## Command line
 
