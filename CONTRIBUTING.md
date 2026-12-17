@@ -26,19 +26,11 @@ And connect via the debugger protocol.
 
 ## Benchmark
 
+[CodSpeed](https://codspeed.io) measures every pull request against `next` and comments on the pull request when a benchmark gets slower or faster. The benchmarks are the vega-lite schema and one per folder in `test/valid-data`.
+
 `npm run bench` builds the checkout and compares it with the version published under the npm dist-tag `next`. `npm run bench -- latest` compares it with version 2. The command prints a Markdown report with tables and Mermaid charts, and writes it to a new folder in `bench/results`.
 
-The options, how to read the report and how to investigate a slowdown are in [AGENTS.md](AGENTS.md#benchmark).
-
-### CodSpeed
-
-The CodSpeed workflow runs `bench/runner.mjs` under [CodSpeed](https://codspeed.io) on pull requests and on pushes to `next`. It measures one benchmark for `vega-lite` and one for each folder in `test/valid-data`, named `fixtures/<folder>`, split over five jobs. Each benchmark runs the generator once on a fresh program, after one unmeasured run, and CodSpeed simulates the CPU cost of that run.
-
-- The program is created outside the measurement. The measurement covers `createGenerator` and `createSchema`, which includes the JavaScript side of the `typescript` client.
-- The compiler process of TypeScript 7 is neither traced nor measured, and the time spent waiting for it is a system call, which CodSpeed does not count. More compiler requests show up only as more work in the client.
-- CodSpeed compares a pull request with the latest commit of the base branch that has a CodSpeed run, so the comparison starts once the workflow has run on `next`.
-
-To investigate a regression, open the link in the CodSpeed comment on the pull request and compare the flame graphs of the benchmark. Agents can use the [CodSpeed MCP server](https://codspeed.io/docs/ai/mcp), for example `compare_runs` and `query_flamegraph`. `npm run bench` then shows whether the request counts changed.
+What each of the two measures, how to read their results and how to investigate a slowdown are in [AGENTS.md](AGENTS.md#benchmark).
 
 ## Command line
 

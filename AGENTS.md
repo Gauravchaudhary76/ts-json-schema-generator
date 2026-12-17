@@ -25,7 +25,7 @@ Run one test file with `npx tsx --test test/valid-data/type-union/index.test.ts`
 - `src/TypeParser/CheckerTypeParser.ts` converts types that only the type checker knows, such as inferred return types.
 - `src/Utils/checkerCache.ts` has the cached and batched lookups in the type checker.
 - `factory/program.ts` creates the program and holds the shared compiler session. `src/Cli/` is the command line.
-- `bench/` is the benchmark. It is not published.
+- `bench/` is the benchmark. `bench/runner.mjs` is also what CodSpeed runs in CI. It is not published.
 
 ## Tests
 
@@ -87,11 +87,44 @@ How to read the report:
 - The fixture folders belong to the head. An older base can fail on a fixture or produce a different schema, which the report shows as the outcome of that fixture. Fixtures that fail on one side are left out of the totals.
 - Between version 2 and version 3 only the total time is comparable, because the two compilers do different work while creating the program.
 
+## CodSpeed
+
+The workflow `.github/workflows/codspeed.yml` runs `bench/runner.mjs` under [CodSpeed](https://codspeed.io) on every pull request and on every push to `next`. It uses CPU simulation: each benchmark runs once under Valgrind, and CodSpeed estimates its CPU time from the instructions that ran.
+
+- The benchmarks are `vega-lite` and one per fixture folder, named `fixtures/<folder>`. Five jobs share them. Shard 0 is `vega-lite`, and shards 1 to 4 split the fixtures by a hash of their names.
+- A benchmark covers `createGenerator` and `createSchema` on a program that was created beforehand, after one unmeasured run of the same input.
+- CodSpeed compares a pull request with the latest run of its base branch. Every commit is measured with its own fixtures, and a new fixture is a new benchmark without a base.
+- `VALGRIND_OPTS` in the workflow keeps the compiler process out of Valgrind. Without it the jobs take many times longer.
+- A result depends a little on what ran earlier in the same process. Adding or removing a fixture can therefore move other fixtures of its shard.
+
+CodSpeed and `npm run bench` measure different things:
+
+|              | CodSpeed                                                                                                     | `npm run bench`                                                                                                          |
+| ------------ | ------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------ |
+| runs         | in CI, on every pull request and push to `next`                                                              | by hand                                                                                                                  |
+| compares     | the pull request with the latest run of its base branch                                                      | the checkout with a published version, including version 2                                                               |
+| measures     | simulated CPU time of the JavaScript in the process: the generator and the `typescript` client               | real time of program and schema creation, compiler requests, bytes and compiler time, and whether the output is the same |
+| does not see | the compiler process, the time waiting for it, program creation, request counts as a number                  | time changes below about 3%                                                                                              |
+| output       | a comment and the check `CodSpeed Performance Analysis` on the pull request, flame graphs on app.codspeed.io | `report.md`, `result.json` and CPU profiles in `bench/results`                                                           |
+
+More compiler requests reach CodSpeed only as more work in the client. Use `npm run bench` to see them as a number.
+
+Read the CodSpeed comment of a pull request with:
+
+```sh
+gh pr view <number> --json comments --jq '.comments[] | select(.body | contains("CODSPEED_PERFORMANCE_REPORT_COMMENT")) | .body'
+```
+
+The comment has a table with one row per benchmark that changed, with its value on base and head. The name of a benchmark links to its page on app.codspeed.io, which has its flame graph. The comment ends with the two commits that were compared.
+
+The [CodSpeed MCP server](https://codspeed.io/docs/ai/mcp) gives the same data to an agent, after a person has signed in once. `compare_runs` returns the table for all benchmarks, and `query_flamegraph` with `base_run_id` returns the functions that changed between two runs. The URI of a benchmark is `bench/runner.mjs::<name>` and the runner mode is `Simulation`.
+
 ## Investigating a slowdown
 
-1. Get numbers before changing anything: `npm run bench`. If the branch contains commits that are newer than the published `next`, the report includes their effect too. Compare with `git log v<base version>..HEAD -- src factory`.
-2. Look at the requests first, for `vega-lite` and in the "All fixtures" block of the report. The name of a fixture is its folder in `test/valid-data`, so the fixtures with more requests show which kind of type is affected.
-3. If the requests went up, find the new calls on the checker, on symbols and on types in `git diff origin/next -- src factory`. Typical fixes are a helper of `src/Utils/checkerCache.ts`, reading the syntax tree instead, one batched call instead of a call per node, and moving a call out of a path that runs for every instantiation of a generic type.
-4. If the requests are equal and the time of `vega-lite` went up, run `npm run bench -- --profile --workload vega-lite` and compare `base.profile.txt` with `head.profile.txt` in the newest folder of `bench/results`. Start with the table of groups: `generator` is this repository, `waiting for the compiler` is time blocked on requests, `typescript package` is the client decoding responses and syntax trees. Then compare the lists of functions. Line numbers refer to the compiled JavaScript in `dist`. The `.cpuprofile` files open in Chrome DevTools and speedscope.
-5. To look at one input in isolation, run the command line on it: `npm run --silent run -- --path test/valid-data/<name>/main.ts --type '*'`. Do not pass `*.ts` there, because it would include the test file and with it the generator's own sources.
-6. After the fix, run the benchmark again and put the numbers of before and after in the pull request.
+1. On a pull request, start with the CodSpeed comment. A benchmark `fixtures/<folder>` is the folder `test/valid-data/<folder>`, so the slower benchmarks show which kind of type is affected. Open the flame graph of one of them, through its link or with `query_flamegraph`, and look for the functions of `src/` whose time grew. If the growth is in the `typescript` client, the change makes more or larger requests.
+2. Get local numbers before changing anything: `npm run bench`. If the branch contains commits that are newer than the published `next`, the report includes their effect too. Compare with `git log v<base version>..HEAD -- src factory`.
+3. Look at the requests first, for `vega-lite` and in the "All fixtures" block of the report. The fixtures with more requests show which kind of type is affected.
+4. If the requests went up, find the new calls on the checker, on symbols and on types in `git diff origin/next -- src factory`. Typical fixes are a helper of `src/Utils/checkerCache.ts`, reading the syntax tree instead, one batched call instead of a call per node, and moving a call out of a path that runs for every instantiation of a generic type.
+5. If the requests are equal and CodSpeed or the time of `vega-lite` shows a slowdown, run `npm run bench -- --profile --workload vega-lite` and compare `base.profile.txt` with `head.profile.txt` in the newest folder of `bench/results`. Start with the table of groups: `generator` is this repository, `waiting for the compiler` is time blocked on requests, `typescript package` is the client decoding responses and syntax trees. Then compare the lists of functions. Line numbers refer to the compiled JavaScript in `dist`. The `.cpuprofile` files open in Chrome DevTools and speedscope.
+6. To look at one input in isolation, run the command line on it: `npm run --silent run -- --path test/valid-data/<name>/main.ts --type '*'`. Do not pass `*.ts` there, because it would include the test file and with it the generator's own sources.
+7. After the fix, run the benchmark again and put the numbers of before and after in the pull request. CodSpeed measures the pushed commit and updates its comment.
