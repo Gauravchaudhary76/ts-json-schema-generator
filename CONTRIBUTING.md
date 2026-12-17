@@ -2,8 +2,6 @@
 
 All changes are based off the default `next` branch. Install the dependencies with `npm ci`.
 
-Coding agents read [AGENTS.md](AGENTS.md), which has the layout of the code, the conventions for tests and pull requests, and the guide for benchmarks and slowdowns.
-
 ## Run locally
 
 `npm run --silent run -- --path 'test/valid-data/type-mapped-array/*.ts' --type 'MyObject'`
@@ -26,11 +24,37 @@ And connect via the debugger protocol.
 
 ## Benchmark
 
-[CodSpeed](https://codspeed.io) measures every pull request against `next` and comments on the pull request when a benchmark gets slower or faster. The benchmarks are the vega-lite schema and one per folder in `test/valid-data`.
+`npm run bench` builds the checkout and compares it with the version published under the npm dist-tag `next`. Give another version or dist-tag as the first argument, for example `npm run bench -- latest` or `npm run bench -- 3.0.0-next.4 --profile`.
 
-`npm run bench` builds the checkout and compares it with the version published under the npm dist-tag `next`. `npm run bench -- latest` compares it with version 2. The command prints a Markdown report with tables and Mermaid charts, and writes it to a new folder in `bench/results`.
+- `--rounds`, `--iterations` and `--fixture-passes` set how often each workload runs, `--workload vega-lite` or `--workload fixtures` runs only one of them, and `--no-build` skips the build.
+- `--profile` also writes a CPU profile and a text summary of it for each version.
+- The published version is installed into `bench/.cache`, so the harness needs network access to npm. Each run writes `result.json` and `report.md` to a new folder in `bench/results` and prints the report. The report consists of tables and Mermaid charts, which GitHub renders.
 
-What each of the two measures, how to read their results and how to investigate a slowdown are in [AGENTS.md](AGENTS.md#benchmark).
+The `vega-lite` workload creates the vega-lite schema in several processes per version. A time change is marked as a difference only when the ranges of the two versions do not overlap. If they overlap, it is within noise. One round gives no noise estimate. The `fixtures` workload creates the schemas of all folders in `test/valid-data` in one process per version. The report lists the outcome of every fixture: same or different output, or failed on one or both versions. The fixture folders belong to the checkout, so an older version may fail on them. The fixture times follow the load of the machine, so they only show large differences. With TypeScript 7 the report also counts the requests to the compiler process, which do not depend on the load of the machine. The fixtures are skipped against a version that runs TypeScript 6, unless `--workload fixtures` is given.
+
+With the default options, a change in total time below about 3% is not detected, and a change of 3% to 8% only on a quiet machine. Request counts are the sensitive signal.
+
+Differences in the output are listed for information. The tests decide whether a schema is correct.
+
+### CodSpeed
+
+The CodSpeed workflow runs `bench/runner.mjs` under [CodSpeed](https://codspeed.io) on pull requests and on pushes to `next`. It measures one benchmark for `vega-lite` and one for each folder in `test/valid-data`, named `fixtures/<folder>`, split over five jobs. Each benchmark runs the generator once on a fresh program, after one unmeasured run, and CodSpeed simulates the CPU cost of that run.
+
+- The program is created outside the measurement. The measurement covers `createGenerator` and `createSchema`, which includes the JavaScript side of the `typescript` client.
+- The compiler process of TypeScript 7 is neither traced nor measured, and the time spent waiting for it is a system call, which CodSpeed does not count. More compiler requests show up only as more work in the client.
+- CodSpeed compares a pull request with the latest commit of the base branch that has a CodSpeed run, so the comparison starts once the workflow has run on `next`.
+
+CodSpeed and `npm run bench` measure different things:
+
+|              | CodSpeed                                                                                                     | `npm run bench`                                                                                                          |
+| ------------ | ------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------ |
+| runs         | in CI, on every pull request and push to `next`                                                              | by hand                                                                                                                  |
+| compares     | the pull request with the latest run of its base branch                                                      | the checkout with a published version, including version 2                                                               |
+| measures     | simulated CPU time of the JavaScript in the process: the generator and the `typescript` client               | real time of program and schema creation, compiler requests, bytes and compiler time, and whether the output is the same |
+| does not see | the compiler process, the time waiting for it, program creation, request counts as a number                  | time changes below about 3%                                                                                              |
+| output       | a comment and the check `CodSpeed Performance Analysis` on the pull request, flame graphs on app.codspeed.io | `report.md`, `result.json` and CPU profiles in `bench/results`                                                           |
+
+To investigate a regression, open the link in the CodSpeed comment on the pull request and compare the flame graphs of the benchmark. Agents can use the [CodSpeed MCP server](https://codspeed.io/docs/ai/mcp), for example `compare_runs` and `query_flamegraph`. `npm run bench` then shows whether the request counts changed.
 
 ## Command line
 
